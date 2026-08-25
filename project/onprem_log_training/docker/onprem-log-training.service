@@ -1,0 +1,28 @@
+[Unit]
+# Repository copy of the unit installed at /etc/systemd/system/onprem-log-training.service
+# Install:  sudo install -m 0644 onprem-log-training.service /etc/systemd/system/ \
+#           && sudo systemctl daemon-reload \
+#           && sudo systemctl enable --now onprem-log-training.service
+# Adjust the absolute paths below if the repository is cloned elsewhere.
+# onprem_log_training training environment (shift-team-c)
+# Ensures the RoboMart client/server + log-viewer containers are up after a host reboot,
+# even if they were previously brought down with `docker-compose down`.
+Description=onprem_log_training (RoboMart client/server + Log Viewer dashboard)
+Documentation=https://github.com/shift-ai-adoption/shift-team-c/blob/main/project/onprem_log_training/README.md
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/root/shift-team-c.git/project/onprem_log_training/docker
+# Ports come entirely from ../.env (CLIENT_HTTP_PORT / LOG_VIEWER_PORT / SSH_PORT / SERVER_HTTP_PORT).
+# Never hardcode ports here.
+ExecStart=/usr/local/bin/docker-compose --env-file /root/shift-team-c.git/project/onprem_log_training/.env -f /root/shift-team-c.git/project/onprem_log_training/docker/docker-compose.yml up -d
+# Intentionally no ExecStop: on shutdown dockerd stops the containers so their
+# `restart: unless-stopped` policy stays armed.
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

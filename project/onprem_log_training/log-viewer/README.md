@@ -14,13 +14,12 @@
 
 | # | 画面 | URL | 役割 |
 |---|---|---|---|
-| 1 | **RoboMart（ECサイト）** | `http://<研修環境のIP>:3002/` | ログを発生させる側。商品を閲覧・操作するとログが出力されます |
-| 2 | **Log Viewer（ダッシュボード）** | `http://<研修環境のIP>:8001/` | ログを可視化する側。①の操作結果がここに表示されます |
+| 1 | **RoboMart（ECサイト）** | `http://hermes-team-c.shift-ai-adoption.org:5000/` | ログを発生させる側。商品を閲覧・操作するとログが出力されます |
+| 2 | **Log Viewer（ダッシュボード）** | `http://hermes-team-c.shift-ai-adoption.org:8081/` | ログを可視化する側。①の操作結果がここに表示されます |
 
-> **ポート番号（`3002` と `8001`）はそのまま使ってください。**
-> `<研修環境のIP>` の部分だけを、研修担当者からお知らせするIPアドレスに置き換えます。
-> ご自身のPC上で起動している場合は `localhost` に読み替えてください
-> （例: `http://localhost:3002/`、`http://localhost:8001/`）。
+> **上記URLはCチーム研修環境（hermes-team-c）の実設定です。** そのままブラウザに貼って開けます。
+> ご自身のPC上で起動している場合はホスト名を `localhost` に読み替えてください
+> （例: `http://localhost:5000/`、`http://localhost:8081/`）。
 
 ### おすすめの確認手順
 
@@ -31,30 +30,38 @@
 5. 画面は10秒ごとに自動更新されるので、①と②を並べて開くとログの流れが体感できます
 
 > **ポート番号について**
-> 上記はCチーム研修環境の設定です。
-> ご自身の環境では `.env` の `PORT`（RoboMart）と `LOG_VIEWER_PORT`（Log Viewer）で変わります。
+> 上記はCチーム研修環境（hermes-team-c）の実設定です。
+> ご自身の環境では `.env` の `CLIENT_HTTP_PORT`（RoboMart）と `LOG_VIEWER_PORT`（Log Viewer）で変わります。
 > 確認するには `docker ps` を実行してください。
 
-> **✅ 起動状況（2026-08-02 動作確認済み）**
+> **✅ 起動状況（2026-08-25 動作確認済み）**
 > Cチーム研修環境では log-viewer コンテナは**すでに起動済み**で、上記URLからそのまま利用できます。
-> EC2を停止・再開始した場合も自動で復帰します（`restart: unless-stopped` + systemd登録済み）。
+> EC2を停止・再開始した場合も自動で復帰します
+> （`restart: unless-stopped` + systemd unit `onprem-log-training.service` を enable 済み。
+> 詳細は [../README.md](../README.md) の「ホスト再起動後の自動起動」を参照）。
 >
 > **⚠️ もし表示されない場合**は以下で起動してください（初回はビルドに数分かかります）。
 > ```bash
 > cd project/onprem_log_training/docker
-> docker-compose up -d --build log-viewer
-> docker ps | grep log-viewer   # 8001->8090 で Up (healthy) になればOK
+> docker-compose --env-file ../.env up -d --build log-viewer
+> docker ps | grep log-viewer   # 8081->8090 で Up (healthy) になればOK
 > ```
-> なお `.env` は `docker/` からシンボリックリンクで参照しています。
-> ポートを変更した場合は `docker-compose up -d --force-recreate log-viewer` で作り直してください
-> （`up -d` だけではポート変更が反映されません）。
+> `.env` は `docker/` の1つ上（`onprem_log_training/.env`）にあるため、`--env-file ../.env` の
+> 指定が必須です（compose v2 はカレントディレクトリの `.env` しか自動で読みません）。
+> ポートを変更した場合は `docker-compose --env-file ../.env up -d --force-recreate log-viewer` で
+> 作り直してください（`up -d` だけではポート変更が反映されません）。
+> なお、この環境の compose CLI は `docker-compose`（v2 バイナリ）で、`docker compose`
+> サブコマンド形式は利用できません。
 
-### 動作確認の実測結果（2026-08-02）
+### 動作確認の実測結果（2026-08-25）
 
 | 確認項目 | 結果 |
 |---|---|
-| ① RoboMart（3002） | HTTP 200 ✅ |
-| ② Log Viewer（8001） | HTTP 200 ✅ |
+| ① RoboMart（5000） | HTTP 200 ✅ |
+| ② Log Viewer（8081） | HTTP 200 ✅ |
+| Log Viewer `/health` | HTTP 200 ✅ |
+| ホスト再起動相当の復帰① 全コンテナ `docker stop` → systemd unit 起動 | 3台すべて `healthy` で復帰・ポート変化なし ✅ |
+| ホスト再起動相当の復帰② `systemctl restart docker`（dockerd再起動） | 3台すべて自動で `healthy` 復帰・ポート変化なし ✅ |
 | WalkyDog Mk2（`RBT-DOG-02`）で意図的エラー | **HTTP 500** ✅ 記載通り |
 | ダッシュボードへの反映 | `errorCount=2` / `pathErrorRanking` に該当パス表示 ✅ |
 | SSH経由のサーバログ収集 | `serverReachable: true` ✅ |
@@ -109,12 +116,13 @@ log-viewer/
 
 ```bash
 cd ../docker
-docker-compose up -d --build
+docker-compose --env-file ../.env up -d --build
 ```
 
-ブラウザで `http://<研修環境のIP>:8001/` を開きます（Cチーム研修環境のポートは **8001**）。
+ブラウザで `http://<研修環境のホスト>:<LOG_VIEWER_PORT>/` を開きます
+（Cチーム研修環境では `http://hermes-team-c.shift-ai-adoption.org:8081/`）。
 公開ポートは `.env` の `LOG_VIEWER_PORT` で指定してください（環境のSG/ファイアウォールで開放済みのポートに合わせること）。
-コンテナ内部は常に `8090` で動作し、`8001->8090` のように公開ポートへマッピングされます。
+コンテナ内部は常に `8090` で動作し、`8081->8090` のように公開ポートへマッピングされます。
 
 ### ローカル起動（Dockerなし）
 

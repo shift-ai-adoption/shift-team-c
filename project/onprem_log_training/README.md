@@ -37,11 +37,19 @@ onprem_log_training/
 
 ### サービス構成
 
-| 役割 | コンテナ名 | 公開ポート | ログの場所 |
+公開ポートはすべて `.env` の変数で決まります。以下の表の「既定値」は `.env` に何も
+書かなかった場合の値で、実際に使うポートは環境ごとに `.env` で上書きしてください。
+
+| 役割 | コンテナ名 | 公開ポート（`.env` 変数 / 既定値） | ログの場所 |
 |---|---|---|---|
-| **client**（アプリ層） | `onprem-log-training-client` | `:3002` | `client/logs/app.log`（ホストbind mount） |
-| **server**（業務ロジック層） | `onprem-log-training-server` | `:4002`（HTTP）/ `:5101`（SSH） | コンテナ内 `/app/logs/service.log` |
-| **log-viewer**（ダッシュボード） | `onprem-log-viewer` | `${LOG_VIEWER_PORT:-8090}`（デフォルト`:8090`） | — |
+| **client**（アプリ層） | `onprem-log-training-client` | `${CLIENT_HTTP_PORT}` → コンテナ`3002`（既定 `3002`） | `client/logs/app.log`（ホストbind mount） |
+| **server**（業務ロジック層） | `onprem-log-training-server` | `${SERVER_HTTP_PORT}` → `4002`（既定 `4002`）/ `${SSH_PORT}` → `22`（既定 `5101`） | コンテナ内 `/app/logs/service.log` |
+| **log-viewer**（ダッシュボード） | `onprem-log-viewer` | `${LOG_VIEWER_PORT}` → コンテナ`8090`（既定 `8090`） | — |
+
+> **hermes-team-c 環境の実設定:** 既定ポートのうち `3002`（Hermes Workspace が使用中）と
+> `8090`（EC2 セキュリティグループ未開放）はそのまま使えません。この環境の `.env` では
+> `CLIENT_HTTP_PORT=5000` / `LOG_VIEWER_PORT=8081` を指定しています。
+> 実際の公開ポートは `docker ps` で確認できます。
 
 ---
 
@@ -87,24 +95,81 @@ server  (受け取った ABC1234 を自分のログにも記録)
 
 ```bash
 cp .env.example .env
-# 必要に応じて .env の LOG_VIEWER_PORT を環境のSG/ファイアウォールで開放済みのポートに変更する
+# 環境のSG/ファイアウォールで開放済み・かつ他サービスと衝突しないポートを .env に設定する
+#   CLIENT_HTTP_PORT   … RoboMart ECサイト
+#   LOG_VIEWER_PORT    … Log Viewer ダッシュボード
+#   SERVER_HTTP_PORT / SSH_PORT … server（業務ロジック層）
 cd docker
-docker-compose up -d --build
+# .env は docker/ の1つ上にあるため --env-file で明示する（compose v2 は
+# カレントディレクトリの .env しか自動で読まない）
+docker-compose --env-file ../.env up -d --build
 ```
+
+> **注意:** この環境の compose CLI は `docker-compose`（v2 バイナリ）です。
+> `docker compose`（サブコマンド形式）は利用できません。
 
 ブラウザで以下のURLにアクセスします（`<外部ドメイン>` は環境に応じて読み替えてください）。
 
 | サービス | URL |
 |---|---|
-| RoboMart ECサイト | `http://<外部ドメイン>:3002/` |
+| RoboMart ECサイト | `http://<外部ドメイン>:<CLIENT_HTTP_PORT>/` |
 | Log Viewer ダッシュボード | `http://<外部ドメイン>:<LOG_VIEWER_PORT>/` |
+
+> **hermes-team-c 環境の実URL:**
+> RoboMart `http://hermes-team-c.shift-ai-adoption.org:5000/` /
+> Log Viewer `http://hermes-team-c.shift-ai-adoption.org:8081/`
+> RoboMart の商品詳細は `/product/:sku`（`/products/` は404）です。
 
 停止・削除:
 
 ```bash
-docker-compose stop
-docker-compose down
+docker-compose --env-file ../.env stop
+docker-compose --env-file ../.env down
 ```
+
+---
+
+## ホスト再起動後の自動起動
+
+各サービスは compose 側で `restart: unless-stopped` が指定されているため、
+dockerd の起動時（＝ホスト再起動時）に自動で復帰します。ただしこのポリシーは
+`docker stop` や `docker-compose down` で**明示的に停止された後は解除される**ため、
+それだけでは「必ず上がる」保証にはなりません。
+
+hermes-team-c 環境では保険として systemd unit を併用し、明示停止された状態からでも
+ホスト再起動で復帰するようにしています。
+
+| 項目 | 値 |
+|---|---|
+| unit ファイル（リポジトリ内） | `docker/onprem-log-training.service` |
+| unit ファイル（インストール先） | `/etc/systemd/system/onprem-log-training.service` |
+| 実行内容 | `docker-compose --env-file ../.env up -d`（`Type=oneshot`、冪等） |
+| 依存関係 | `Requires=docker.service` / `After=docker.service network-online.target` |
+| 有効化 | `systemctl enable onprem-log-training.service` |
+
+別環境へ導入する場合は以下を実行します（クローン先が異なる場合は unit 内の絶対パスを修正してください）。
+
+```bash
+cd project/onprem_log_training/docker
+sudo install -m 0644 onprem-log-training.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now onprem-log-training.service
+```
+
+ポートは unit にハードコードせず、必ず `.env` から解決されます（`.env` を書き換えれば
+そのまま反映されます）。unit は起動済みコンテナを再作成しないため、何度実行しても安全です。
+
+```bash
+# 状態確認
+systemctl status onprem-log-training.service
+# 手動で起動（＝ compose up -d と等価）
+systemctl start onprem-log-training.service
+```
+
+> `ExecStop` は意図的に定義していません。シャットダウン時はコンテナを dockerd に停止させ、
+> `restart: unless-stopped` を有効なまま保つためです。そのため `systemctl stop` は
+> unit の状態だけを落とし、研修環境そのものは停止しません。
+> 研修環境を止めたい場合は `docker-compose --env-file ../.env stop` を使ってください。
 
 ---
 
